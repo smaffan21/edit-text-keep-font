@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Text Editor</title>
+<style>
+  :root {
+    --bg: #f4f3f0; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0db;
+    --accent: #2f5bd3; --accent-soft: #e8eefc; --ok: #1f7a4d; --warn: #b3261e; --learn: #c97a00;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg);
+         display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0 8px 0 0; }
+  header .file { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30vw; }
+  header .spacer { flex: 1; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+                 padding: 6px 12px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover:not(:disabled), .btn:hover { border-color: #c9c6bf; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #264cb5; }
+  input[type=text], input[type=number] { font: inherit; width: 100%; padding: 7px 9px; border: 1px solid var(--line);
+                     border-radius: 6px; background: #fff; }
+  input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  #viewer { overflow: auto; position: relative; padding: 24px; }
+  #stage { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.12);
+           user-select: none; cursor: crosshair; }
+  #stage img { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .linebox { position: absolute; border: 1px dashed rgba(47,91,211,.35); border-radius: 2px; }
+  .linebox:hover { background: rgba(47,91,211,.08); border-style: solid; }
+  #sel { position: absolute; border: 2px solid var(--accent); background: rgba(47,91,211,.10); display: none; pointer-events: none; }
+  body.mode-learn #sel { border-color: var(--learn); background: rgba(201,122,0,.10); }
+  #empty { display: grid; place-items: center; height: 100%; color: var(--muted); text-align: center; }
+  #empty .drop { border: 2px dashed #cfccc5; border-radius: 12px; padding: 48px 56px; background: #faf9f7; }
+  #empty.drag .drop { border-color: var(--accent); background: var(--accent-soft); }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; border-radius: 0; padding: 12px; justify-content: center; color: var(--muted);
+                 border-bottom: 2px solid transparent; }
+  .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  body.mode-learn .tabs button.on { border-bottom-color: var(--learn); }
+  .section { padding: 16px; border-bottom: 1px solid var(--line); }
+  .section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .hint { color: var(--muted); margin: 0 0 12px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row > * { flex: 1; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 3px; font-family: ui-monospace, Consolas, monospace; }
+  .chip { min-width: 20px; text-align: center; padding: 1px 4px; border-radius: 4px; background: #f0efec; }
+  .chip.miss { background: #fde7e5; color: var(--warn); }
+  .msg { padding: 8px 10px; border-radius: 6px; margin-top: 10px; display: none; }
+  .msg.err { display: block; background: #fde7e5; color: var(--warn); }
+  .msg.ok { display: block; background: #e3f3ea; color: var(--ok); }
+  #check { width: 100%; margin-top: 10px; border: 1px solid var(--line); border-radius: 4px; display: none; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
+  .zoom { display: flex; gap: 4px; align-items: center; }
+  .zoom button { padding: 4px 9px; }
+  .pager { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+  .pager button { padding: 4px 9px; }
+  .busy { position: fixed; inset: 0; background: rgba(255,255,255,.4); display: none; place-items: center; z-index: 9; cursor: progress; }
+  .busy.on { display: grid; }
+  .busy span { background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 6px; }
+  .why { color: var(--muted); font-size: 12px; margin-top: 6px; min-height: 1em; }
+  .kbd { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: #f0efec; padding: 0 4px; border-radius: 3px; }
+</style>
+</head>
+<body class="mode-learn">
+<header>
+  <h1>Scan Text Editor</h1>
+  <span class="file" id="fileName">No file open</span>
+  <div class="spacer"></div>
+  <div class="pager" id="pager" hidden>
+    <button id="prevPage" title="Previous page">‹</button>
+    <span id="pageLabel">Page 1 of 1</span>
+    <button id="nextPage" title="Next page">›</button>
+  </div>
+  <div class="zoom" id="zoomCtl" hidden>
+    <button id="zoomOut" title="Zoom out">−</button>
+    <button id="zoomFit" title="Fit to width">Fit</button>
+    <button id="zoomIn" title="Zoom in">+</button>
+  </div>
+  <label class="btn" style="margin:0">Upload<input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden></label>
+  <button class="primary" id="export" disabled>Export</button>
+</header>
+<main>
+  <div id="viewer">
+    <div id="empty">
+      <div class="drop">
+        <div style="font-size:16px;color:var(--ink);margin-bottom:6px">Drop a scanned PDF or image here</div>
+        <div>or use <b>Upload</b>. Files stay on this computer.</div>
+      </div>
+    </div>
+    <div id="stage" hidden><img id="pageImg" alt="Page"><div id="lines"></div><div id="sel"></div></div>
+  </div>
+  <aside>
+    <div class="tabs">
+      <button id="tabLearn" class="on">1. Teach letters</button>
+      <button id="tabReplace">2. Replace text</button>
+    </div>
+
+    <div id="panelLearn">
+      <div class="section">
+        <h2>Teach letters</h2>
+        <p class="hint">Letters are learned automatically when you upload. If a letter you need is missing, click a line that contains it (or drag a box around one line) and type exactly what it says.</p>
+        <label for="learnText">Exact text of the selected line</label>
+        <input type="text" id="learnText" placeholder="e.g. Total amount due: 3,895.20" autocomplete="off">
+        <div class="row"><button class="primary" id="learnBtn" disabled>Learn letters</button></div>
+        <div class="why" id="learnWhy"></div>
+        <div class="msg" id="learnMsg"></div>
+        <img id="check" alt="How the letters were matched">
+      </div>
+    </div>
+
+    <div id="panelReplace" hidden>
+      <div class="section">
+        <h2>Replace text</h2>
+        <p class="hint">Drag a box tightly around the words you want to change (not the whole line), then type the new text.</p>
+        <label for="newText">New text</label>
+        <input type="text" id="newText" placeholder="e.g. 12,640.75" autocomplete="off">
+        <div class="chips" id="needChips" style="margin-top:8px"></div>
+        <details>
+          <summary>Spacing</summary>
+          <label for="letterGap">Gap between letters (px, blank = auto)</label>
+          <input type="number" id="letterGap" step="0.5">
+          <label for="wordGap">Gap between words (px, blank = auto)</label>
+          <input type="number" id="wordGap" step="0.5">
+          <label style="display:flex;gap:6px;align-items:center;margin-top:10px;color:var(--ink)">
+            <input type="checkbox" id="anySize"> Allow letters from other sizes or styles
+          </label>
+        </details>
+        <div class="row">
+          <button class="primary" id="replaceBtn" disabled>Replace</button>
+          <button id="undoBtn" disabled>Undo</button>
+        </div>
+        <div class="why" id="replaceWhy"></div>
+        <div class="msg" id="replaceMsg"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Letters learned</h2>
+      <div class="why" id="learnStatus" style="margin:0 0 8px"></div>
+      <div class="chips" id="haveChips"><span class="hint" style="margin:0">None yet</span></div>
+      <div class="row"><button id="clearLetters" disabled>Clear letters</button></div>
+    </div>
+    <div class="section hint" style="border:0">
+      Tip: the box for <b>Replace</b> sets where the old text is erased. New text starts where the old text started and sits on the same baseline.
+    </div>
+  </aside>
+</main>
+<div class="busy" id="busy"><span id="busyText">Working…</span></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let doc = null, page = 1, zoom = 0, scale = 1, lines = [], sel = null, mode = 'learn';
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
+  return j;
+}
+async function busy(text, fn) {
+  $('busyText').textContent = text; $('busy').classList.add('on');
+  try { return await fn(); } finally { $('busy').classList.remove('on'); }
+}
+function msg(id, text, kind) { const el = $(id); el.textContent = text || ''; el.className = 'msg' + (text ? ' ' + kind : ''); }
+
+// ---------- upload
+$('file').onchange = e => e.target.files[0] && upload(e.target.files[0]);
+const empty = $('empty');
+['dragenter', 'dragover'].forEach(t => $('viewer').addEventListener(t, e => { e.preventDefault(); empty.classList.add('drag'); }));
+['dragleave', 'drop'].forEach(t => $('viewer').addEventListener(t, e => { e.preventDefault(); empty.classList.remove('drag'); }));
+$('viewer').addEventListener('drop', e => e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]));
+
+async function upload(f) {
+  try {
+    doc = await busy('Opening file…', async () => {
+      const r = await fetch('/api/upload', { method: 'POST', headers: { 'X-Filename': f.name }, body: f });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error); return j;
+    });
+    page = 1; zoom = 0; $('check').style.display = 'none'; msg('learnMsg'); msg('replaceMsg');
+    $('fileName').textContent = f.name;
+    empty.hidden = true; $('stage').hidden = false; $('zoomCtl').hidden = false;
+    $('export').disabled = false; $('clearLetters').disabled = false;
+    setMode('replace');
+    await showPage();
+    pollLearn();
+  } catch (e) { alert(e.message); }
+  $('file').value = '';
+}
+
+// ---------- page view
+async function showPage() {
+  const pg = doc.pages[page - 1];
+  $('pager').hidden = doc.pages.length < 2;
+  $('pageLabel').textContent = `Page ${page} of ${doc.pages.length}`;
+  $('prevPage').disabled = page <= 1; $('nextPage').disabled = page >= doc.pages.length;
+  $('pageImg').src = `/work/pages/page_${String(page).padStart(3, '0')}.png?v=${Date.now()}`;
+  $('undoBtn').disabled = !pg.undo;
+  renderLetters();
+  layout();
+  lines = (await api('/api/lines', { page })).lines;
+  setSel(null); drawLines();
+}
+function layout() {
+  const pg = doc.pages[page - 1];
+  const fit = ($('viewer').clientWidth - 48) / pg.w;
+  scale = zoom ? zoom : Math.min(fit, 2);
+  $('stage').style.width = pg.w * scale + 'px'; $('stage').style.height = pg.h * scale + 'px';
+  drawLines(); drawSel();
+}
+window.addEventListener('resize', () => doc && !zoom && layout());
+$('zoomIn').onclick = () => { zoom = scale * 1.25; layout(); };
+$('zoomOut').onclick = () => { zoom = scale / 1.25; layout(); };
+$('zoomFit').onclick = () => { zoom = 0; layout(); };
+$('prevPage').onclick = () => { page--; showPage(); };
+$('nextPage').onclick = () => { page++; showPage(); };
+
+function drawLines() {
+  const box = $('lines'); box.innerHTML = '';
+  for (const [x, y, w, h] of lines) {
+    const d = document.createElement('div'); d.className = 'linebox';
+    Object.assign(d.style, { left: x * scale + 'px', top: y * scale + 'px', width: w * scale + 'px', height: h * scale + 'px' });
+    box.appendChild(d);
+  }
+}
+function setSel(b) { sel = b; drawSel(); updateButtons(); }
+function drawSel() {
+  const s = $('sel');
+  if (!sel) { s.style.display = 'none'; return; }
+  Object.assign(s.style, { display: 'block', left: sel[0] * scale + 'px', top: sel[1] * scale + 'px',
+                           width: sel[2] * scale + 'px', height: sel[3] * scale + 'px' });
+}
+
+// ---------- selecting: click a line or drag a box
+let drag = null;
+$('stage').addEventListener('mousedown', e => {
+  const r = $('stage').getBoundingClientRect();
+  drag = { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const r = $('stage').getBoundingClientRect();
+  const x = (e.clientX - r.left) / scale, y = (e.clientY - r.top) / scale;
+  if (Math.abs(x - drag.x) + Math.abs(y - drag.y) > 4) drag.moved = true;
+  if (drag.moved) setSel([Math.min(x, drag.x), Math.min(y, drag.y), Math.abs(x - drag.x), Math.abs(y - drag.y)]);
+});
+window.addEventListener('mouseup', e => {
+  if (!drag) return;
+  if (!drag.moved) {
+    const hit = lines.find(([x, y, w, h]) => drag.x >= x && drag.x <= x + w && drag.y >= y - 2 && drag.y <= y + h + 2);
+    if (hit) {
+      const pg = doc.pages[page - 1], [x, y, w, h] = hit, py = Math.round(h * 0.22);
+      setSel([Math.max(0, x - 4), Math.max(0, y - py), Math.min(pg.w - x + 4, w + 8), h + 2 * py]);
+      (mode === 'learn' ? $('learnText') : $('newText')).focus();
+    } else setSel(null);
+  } else {
+    const pg = doc.pages[page - 1];
+    sel = [Math.max(0, sel[0]), Math.max(0, sel[1]), sel[2], sel[3]];
+    sel[2] = Math.min(sel[2], pg.w - sel[0]); sel[3] = Math.min(sel[3], pg.h - sel[1]);
+    setSel(sel.map(Math.round));
+    (mode === 'learn' ? $('learnText') : $('newText')).focus();
+  }
+  drag = null;
+});
+
+// ---------- tabs
+function setMode(m) {
+  mode = m; document.body.className = 'mode-' + m;
+  $('tabLearn').classList.toggle('on', m === 'learn'); $('tabReplace').classList.toggle('on', m === 'replace');
+  $('panelLearn').hidden = m !== 'learn'; $('panelReplace').hidden = m !== 'replace';
+  setSel(null);
+}
+$('tabLearn').onclick = () => setMode('learn');
+$('tabReplace').onclick = () => setMode('replace');
+
+// ---------- letters
+async function pollLearn() {
+  try {
+    const j = await api('/api/info');
+    if (!doc || !j.pages.length) return;
+    doc.letters = j.letters; doc.learn = j.learn; renderLetters();
+    if (j.learn && j.learn.running) setTimeout(pollLearn, 1000);
+  } catch (e) { setTimeout(pollLearn, 2000); }
+}
+function renderLearnStatus() {
+  const s = doc && doc.learn, el = $('learnStatus');
+  if (!s) { el.textContent = ''; return; }
+  if (s.error) { el.style.color = 'var(--warn)'; el.textContent = s.error; return; }
+  el.style.color = '';
+  el.textContent = s.running
+    ? `Reading the document and learning letters… (page ${Math.min(s.done + 1, s.total)} of ${s.total})`
+    : `Learned ${s.lines} letter samples automatically.`;
+}
+function renderLetters() {
+  renderLearnStatus();
+  const have = doc ? doc.letters : '';
+  $('haveChips').innerHTML = have ? [...have].map(c => `<span class="chip">${esc(c)}</span>`).join('')
+                                  : '<span class="hint" style="margin:0">None yet</span>';
+  renderNeed();
+}
+function missing() {
+  const have = new Set(doc ? doc.letters : '');
+  return [...new Set([...$('newText').value].filter(c => c.trim() && !have.has(c)))];
+}
+function renderNeed() {
+  const miss = missing();
+  $('needChips').innerHTML = miss.length
+    ? '<span style="color:var(--warn);margin-right:4px">Not learned yet:</span>' + miss.map(c => `<span class="chip miss">${esc(c)}</span>`).join('')
+    : '';
+  updateButtons();
+}
+function esc(c) { return c.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+function updateButtons() {
+  const why = (need) => need.find(([ok]) => !ok)?.[1] || '';
+  const learnWhy = why([[doc, 'Upload a file first.'], [sel, 'Click a line on the page to select it.'],
+                        [$('learnText').value.trim(), 'Type the exact text of the selected line.']]);
+  const replaceWhy = why([[doc, 'Upload a file first.'], [sel, 'Drag a box around the words to change.'],
+                          [$('newText').value.trim(), 'Type the new text.'],
+                          [!missing().length, 'Teach the letters shown in red first.']]);
+  $('learnBtn').disabled = !!learnWhy; $('learnWhy').textContent = learnWhy;
+  $('replaceBtn').disabled = !!replaceWhy; $('replaceWhy').textContent = replaceWhy;
+}
+$('learnText').addEventListener('input', updateButtons);
+$('newText').addEventListener('input', renderNeed);
+$('learnText').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !$('learnBtn').disabled) $('learnBtn').click();
+});
+$('newText').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !$('replaceBtn').disabled) $('replaceBtn').click();
+});
+
+$('learnBtn').onclick = async () => {
+  try {
+    const r = await busy('Learning letters…', () => api('/api/learn', { page, box: sel, text: $('learnText').value }));
+    doc.letters = r.letters; renderLetters();
+    msg('learnMsg', 'Letters saved. Check the boxes below match the letters.', 'ok');
+    if (r.check) { $('check').src = r.check + '?v=' + Date.now(); $('check').style.display = 'block'; }
+    $('learnText').value = ''; setSel(null);
+  } catch (e) { msg('learnMsg', e.message, 'err'); }
+};
+$('clearLetters').onclick = async () => {
+  if (!confirm('Clear all learned letters?')) return;
+  doc = await api('/api/clear-letters', {}); renderLetters(); $('check').style.display = 'none';
+};
+
+// ---------- replace / undo / export
+$('replaceBtn').onclick = async () => {
+  const num = id => $(id).value === '' ? null : parseFloat($(id).value);
+  try {
+    doc = await busy('Replacing text…', () => api('/api/replace',
+      { page, box: sel, text: $('newText').value, letter_gap: num('letterGap'), word_gap: num('wordGap'),
+        any_size: $('anySize').checked }));
+    msg('replaceMsg', 'Text replaced. Use Undo to try different spacing.', 'ok');
+    await showPage();
+  } catch (e) { msg('replaceMsg', e.message, 'err'); }
+};
+$('undoBtn').onclick = async () => {
+  doc = await busy('Undoing…', () => api('/api/undo', { page })); msg('replaceMsg'); await showPage();
+};
+$('export').onclick = () => { window.location = '/api/export'; };
+
+updateButtons();
+
+// resume an open session after a reload
+api('/api/info').then(j => {
+  if (!j.pages.length) return;
+  doc = j; $('fileName').textContent = j.name; empty.hidden = true; $('stage').hidden = false;
+  $('zoomCtl').hidden = false; $('export').disabled = false; $('clearLetters').disabled = false;
+  showPage(); pollLearn();
+}).catch(() => {});
+</script>
+</body>
+</html>

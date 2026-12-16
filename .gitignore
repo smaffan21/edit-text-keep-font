@@ -1,0 +1,30 @@
+# documents you open in the app, and learned letters
+work/
+glyphs/
+pages/
+learn_debug.png
+*_lines.png
+
+# OCR model (download with get_ocr_model.py)
+tessdata/
+
+# your files: never commit documents
+*.pdf
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.bmp
+*.png
+!docs/*.png
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# editor / tool settings
+.claude/
+.vscode/
+.idea/
