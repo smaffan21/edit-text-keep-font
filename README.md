@@ -20,7 +20,7 @@ double-click `EditTextKeepFont.exe`. Your browser opens the editor. Nothing else
 (Windows may say "Windows protected your PC" because the app isn't signed: click **More info**,
 then **Run anyway**.)
 
-**Mac, Linux or Windows with Python 3.9+:**
+**Mac, Linux or Windows with Python 3.10+:**
 
 ```bash
 pip install git+https://github.com/smaffan21/edit-text-keep-font
