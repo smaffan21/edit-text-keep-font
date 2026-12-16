@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+build
+dist
+docs
+tests
+tools
+packaging
+deploy
+work
+**/__pycache__
+*.egg-info

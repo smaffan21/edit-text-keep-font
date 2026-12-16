@@ -5,7 +5,7 @@ pages/
 learn_debug.png
 *_lines.png
 
-# OCR model (download with get_ocr_model.py)
+# OCR model (download with edit-text-keep-font-get-ocr-model)
 tessdata/
 
 # your files: never commit documents
@@ -17,6 +17,13 @@ tessdata/
 *.bmp
 *.png
 !docs/*.png
+!edit_text_keep_font/samples/*.png
+
+# build output
+build/
+dist/
+*.egg-info/
+packaging/windows/icon.ico
 
 # python
 __pycache__/

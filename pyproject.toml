@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edit-text-keep-font"
+dynamic = ["version"]
+description = "Edit text in scanned PDFs, images and photos of documents while keeping the original font, by reusing the real letters from the scan. Runs offline."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.9"
+authors = [{ name = "smaffan21" }]
+keywords = [
+  "edit text in image", "edit scanned pdf", "same font", "font matching", "what font is this",
+  "scanned document", "pdf editor", "ocr", "tesseract", "opencv", "image text editor",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Web Environment",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Graphics :: Editors",
+  "Topic :: Office/Business",
+  "Topic :: Scientific/Engineering :: Image Processing",
+]
+dependencies = [
+  "opencv-python-headless>=4.8",
+  "numpy>=1.24",
+  "pillow>=10",
+  "pypdfium2>=4.30",
+]
+
+[project.urls]
+Homepage = "https://github.com/smaffan21/edit-text-keep-font"
+Issues = "https://github.com/smaffan21/edit-text-keep-font/issues"
+
+[project.scripts]
+edit-text-keep-font = "edit_text_keep_font.app:main"
+scanedit = "edit_text_keep_font.core:main"
+edit-text-keep-font-get-ocr-model = "edit_text_keep_font.ocr_model:main"
+
+[tool.setuptools.packages.find]
+include = ["edit_text_keep_font*"]
+exclude = ["tests*", "tools*", "docs*", "packaging*"]
+namespaces = true
+
+[tool.setuptools.dynamic]
+version = { attr = "edit_text_keep_font.__version__" }
+
+[tool.setuptools.package-data]
+edit_text_keep_font = ["ui.html", "fonts/*.ttf", "fonts/*.txt", "samples/*.png"]

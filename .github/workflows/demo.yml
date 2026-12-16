@@ -1,0 +1,44 @@
+name: Update the online demo
+
+# Pushes deploy/huggingface to the Hugging Face Space (creating it the first time).
+# Needs a repository secret HF_TOKEN (a Hugging Face token with write access).
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SPACE: ${{ vars.HF_SPACE || 'smaffan21/edit-text-keep-font' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when no Hugging Face token is set
+        if: env.HF_TOKEN == ''
+        run: echo "::notice::Set the HF_TOKEN secret to deploy the online demo."
+      - uses: actions/setup-python@v5
+        if: env.HF_TOKEN != ''
+        with:
+          python-version: "3.12"
+      - name: Deploy
+        if: env.HF_TOKEN != ''
+        run: |
+          pip install -q huggingface_hub
+          python - <<'EOF'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          space = os.environ["SPACE"]
+          api.create_repo(space, repo_type="space", space_sdk="docker", exist_ok=True)
+          api.upload_folder(repo_id=space, repo_type="space", folder_path="deploy/huggingface",
+                            commit_message="Update demo")
+          api.restart_space(space, factory_reboot=True)
+          print(f"https://huggingface.co/spaces/{space}")
+          EOF

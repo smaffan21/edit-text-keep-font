@@ -1,0 +1,112 @@
+name: Release
+
+# Push a tag like v0.1.0 to build and publish:
+#   - the one-click Windows app (zip) and the Python package, attached to the GitHub release
+#   - the Docker image at ghcr.io/<owner>/edit-text-keep-font (linux/amd64 + arm64)
+#   - the Python package on PyPI, once PyPI trusted publishing is set up and the
+#     repository variable PUBLISH_PYPI is "true"
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Tesseract
+        run: choco install tesseract -y --no-progress
+      - name: Build
+        shell: pwsh
+        run: ./packaging/windows/build.ps1
+      - name: Smoke test the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/EditTextKeepFont/EditTextKeepFont.exe -ArgumentList "--no-browser","--port","18765" -PassThru
+          Start-Sleep -Seconds 10
+          $c = Invoke-RestMethod http://127.0.0.1:18765/api/config
+          Stop-Process -Id $p.Id
+          if (-not $c.ocr) { throw "bundled Tesseract not found" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          path: dist/*.zip
+
+  python-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build && python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-package
+          path: dist/*
+
+  docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=edit-text-keep-font
+            org.opencontainers.image.description=Edit text in scanned PDFs and images while keeping the original font
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    needs: [windows-app, python-package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
+
+  pypi:
+    needs: python-package
+    if: vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-package
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

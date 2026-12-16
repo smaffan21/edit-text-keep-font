@@ -7,11 +7,11 @@ Steps:
   For PDFs: pdf-pages first (page images out), pdf-build last (edited pages back in).
 
 Example:
-  python scanedit.py autolearn scan.png
-  python scanedit.py replace scan.png --box 300,420,160,40 --text "1,250.00" --out edited.png
+  scanedit autolearn scan.png
+  scanedit replace scan.png --box 300,420,160,40 --text "Room 21" --out edited.png
 
-  python scanedit.py lines scan.png      # numbered line boxes, to find coordinates
-  python scanedit.py learn scan.png --box 100,200,900,40 --text "The quick brown fox"
+  scanedit lines scan.png      # numbered line boxes, to find coordinates
+  scanedit learn scan.png --box 100,200,900,40 --text "The quick brown fox"
 """
 import argparse
 import json
@@ -168,15 +168,30 @@ def _split_glyphs(gray_region, text, extra_widths=()):
 
 
 _TABLES = None
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+# Liberation Serif / Sans have the same letter widths as Times / Arial and are
+# bundled (SIL OFL), so results are the same on every system.
+REF_SERIF = os.path.join(FONT_DIR, "LiberationSerif-Regular.ttf")
+REF_SANS = os.path.join(FONT_DIR, "LiberationSans-Regular.ttf")
+
+
+def _ref_font(size=100):
+    from PIL import ImageFont
+    for f in (REF_SERIF, "times.ttf", "DejaVuSerif.ttf"):
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            continue
+    return None
 
 
 def _width_tables():
-    """Ink widths of letters in Times (serif) and Arial (sans), in pixels at size 100."""
+    """Ink widths of letters in a serif and a sans font, in pixels at size 100."""
     global _TABLES
     if _TABLES is None:
         from PIL import ImageFont
         _TABLES = []
-        for f in ("times.ttf", "arial.ttf", "DejaVuSerif.ttf", "DejaVuSans.ttf"):
+        for f in (REF_SERIF, REF_SANS):
             try:
                 font = ImageFont.truetype(f, 100)
             except OSError:
@@ -467,8 +482,7 @@ def ref_height(ch):
     """Height of a character in a reference font, for comparing text sizes."""
     if ch not in _REF:
         try:
-            from PIL import ImageFont
-            bb = ImageFont.truetype("times.ttf", 100).getbbox(ch)
+            bb = _ref_font().getbbox(ch)
             _REF[ch] = max(bb[3] - bb[1], 5)
         except Exception:
             _REF[ch] = 70
@@ -482,8 +496,7 @@ def ref_area(ch):
     """Ink area of a character in a regular reference font at size 100."""
     if ch not in _REF_AREA:
         try:
-            from PIL import ImageFont
-            m = np.asarray(ImageFont.truetype("times.ttf", 100).getmask(ch), np.float32)
+            m = np.asarray(_ref_font().getmask(ch), np.float32)
             _REF_AREA[ch] = float(m.sum() / 255.0)
         except Exception:
             _REF_AREA[ch] = 0.0
@@ -807,12 +820,43 @@ def _touching_outside(img, box, owns):
 
 
 # ---------------------------------------------------------------- ocr
+def _bundle_dir():
+    """Folder of the one-click Windows app (where the exe and its tesseract folder are), else None."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return None
+
+
+def user_data_dir():
+    """Per-user folder for downloaded data (the better OCR model)."""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "edit-text-keep-font")
+
+
 def tesseract_exe():
+    """Find Tesseract: bundled with the app, TESSERACT_CMD, on PATH, or a usual install folder."""
     import shutil
-    for c in (shutil.which("tesseract"), r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-              os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe")):
+    b = _bundle_dir()
+    for c in ((os.path.join(b, "tesseract", "tesseract.exe") if b else None),
+              os.environ.get("TESSERACT_CMD"),
+              shutil.which("tesseract"),
+              r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+              os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe"),
+              "/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract"):
         if c and os.path.exists(c):
             return c
+    return None
+
+
+def tessdata_dir():
+    """A folder holding the high-accuracy English model, if there is one."""
+    b = _bundle_dir()
+    for d in ((os.path.join(b, "tesseract", "tessdata") if b else None),
+              os.environ.get("ETKF_TESSDATA"),
+              os.path.join(user_data_dir(), "tessdata"),
+              os.path.join(os.path.dirname(os.path.abspath(__file__)), "tessdata")):
+        if d and os.path.exists(os.path.join(d, "eng.traineddata")):
+            return d
     return None
 
 
@@ -826,8 +870,8 @@ def _tess_tsv(img, psm):
         path = os.path.join(d, "in.png")
         save(path, img)
         cmd = [exe, path, "stdout", "--psm", str(psm), "-l", "eng"]
-        best = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tessdata")
-        if os.path.exists(os.path.join(best, "eng.traineddata")):
+        best = tessdata_dir()
+        if best:
             cmd += ["--tessdata-dir", best, "--oem", "1"]  # higher-accuracy model
         r = subprocess.run(cmd + ["-c", "tessedit_create_tsv=1"],
                            capture_output=True, text=True, encoding="utf-8",
@@ -1011,10 +1055,20 @@ def paper_fill(img, box):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     m = np.zeros(gray.shape, np.uint8)
     m[y:y + h, x:x + w] = cv2.dilate(ink_mask(gray[y:y + h, x:x + w]), np.ones((5, 5), np.uint8))
+    return erase_mask(img, m)
+
+
+def erase_mask(img, m):
+    """Fill the pixels in mask m with paper that matches the surroundings."""
+    if not m.any():
+        return img.copy()
     out = cv2.inpaint(img, m, 5, cv2.INPAINT_TELEA)
     # add back paper grain so the patch is not suspiciously smooth
-    ring = img[max(0, y - 10):y + h + 10, max(0, x - 10):x + w + 10]
-    ring_ink = ink_mask(cv2.cvtColor(ring, cv2.COLOR_BGR2GRAY)) > 0
+    ys, xs = np.nonzero(m)
+    x0, x1 = max(0, xs.min() - 10), xs.max() + 11
+    y0, y1 = max(0, ys.min() - 10), ys.max() + 11
+    ring = img[y0:y1, x0:x1]
+    ring_ink = (ink_mask(cv2.cvtColor(ring, cv2.COLOR_BGR2GRAY)) > 0) | (m[y0:y1, x0:x1] > 0)
     paper = ring[~ring_ink]
     std = float(paper.std()) if paper.size else 0.0
     noise = np.random.normal(0, std * 0.8, out.shape).astype(np.float32)
@@ -1072,6 +1126,8 @@ def cmd_replace(a):
         sys.exit(f"No saved letters for: {' '.join(missing)}. Learn a line that contains them first.")
 
     x, y, w, h = parse_box(a.box)
+    if getattr(a, "snap", True):
+        x, y, w, h = snap_to_words(img, (x, y, w, h))
     gray = cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
     old_text = getattr(a, "old_text", None)
     if not old_text and tesseract_exe():
@@ -1146,6 +1202,9 @@ def cmd_replace(a):
         pen = float(a.start_x)
     else:  # start where the old text started
         pen = float(x + min(bb[0] for bb in old)) if old else float(x)
+    # lay out the new text first, so the rest of the line can be moved before pasting
+    placed = []
+    text_x0 = pen
     first = True
     for ch in a.text:
         if ch.isspace():
@@ -1164,10 +1223,104 @@ def cmd_replace(a):
         gx = int(round(pen - ink_left))
         base_here = k * (pen + ink_width / 2) + b0
         gy = int(round(base_here + top))
-        paste_ink(out, rgba, gx, gy)
+        placed.append((rgba, gx, gy))
         pen += ink_width
+
+    # move the rest of the line so the new text doesn't leave a gap or overlap
+    if old and not a.keep and getattr(a, "reflow", True):
+        old_right = x + max(bb[0] + bb[2] for bb in old)
+        shift_rest_of_line(img, out, (x, y, w, h), old_right, int(round(pen - old_right)))
+
+    for rgba, gx, gy in placed:
+        paste_ink(out, rgba, gx, gy)
     save(a.out, out)
     print(f"Saved {a.out}")
+    return int(text_x0), int(round(pen))  # where the new text starts and ends
+
+
+def snap_to_words(img, box):
+    """Grow a hand-drawn box to whole words on its line.
+
+    Any word the box touches is taken in full (a box that clips half of
+    "clicks" would otherwise leave "s" behind), and the box gets the full
+    height of the line's letters.
+    """
+    x, y, w, h = box
+    H, W = img.shape[:2]
+    if w < 2 or h < 2:
+        return box
+    # the line: ink shapes that touch the box's middle rows
+    sy0, sy1 = max(0, y - h), min(H, y + 2 * h)
+    gray = cv2.cvtColor(img[sy0:sy1], cv2.COLOR_BGR2GRAY)
+    ink = ink_mask(gray)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    mid0, mid1 = y - sy0 + h // 4, y - sy0 + h - h // 4
+    comps = [st[L] for L in range(1, n)
+             if st[L, 4] >= 3 and st[L, 1] < mid1 and st[L, 1] + st[L, 3] > mid0 and st[L, 3] < 3 * h]
+    if not comps:
+        return box
+    comps.sort(key=lambda c: c[0])
+    heights = sorted(c[3] for c in comps)
+    line_h = heights[len(heights) // 2]
+    word_gap = max(3, int(0.28 * line_h))  # letters closer than this belong to one word
+    words, cur = [], None
+    for c in comps:
+        cx0, cx1 = c[0], c[0] + c[2]
+        if cur and cx0 - cur[1] <= word_gap:
+            cur[1] = max(cur[1], cx1)
+        else:
+            cur = [cx0, cx1]
+            words.append(cur)
+    hit = [wd for wd in words if wd[1] > x and wd[0] < x + w]
+    if not hit:
+        return box
+    nx0 = min(x, min(wd[0] for wd in hit) - 2)
+    nx1 = max(x + w, max(wd[1] for wd in hit) + 2)
+    # full height of the letters on this line, within the selected words
+    inside = [c for c in comps if c[0] < nx1 and c[0] + c[2] > nx0]
+    ny0 = min(y, sy0 + min(c[1] for c in inside) - 2)
+    ny1 = max(y + h, sy0 + max(c[1] + c[3] for c in inside) + 2)
+    nx0, ny0 = max(0, nx0), max(0, ny0)
+    return int(nx0), int(ny0), int(min(W, nx1) - nx0), int(min(H, ny1) - ny0)
+
+
+def shift_rest_of_line(img, out, box, old_right, delta):
+    """Move the ink to the right of the edited text (same line) sideways by delta.
+
+    Reads the line from the original image `img`, erases it in `out` and puts it
+    back shifted, so a shorter word closes up and a longer one makes room.
+    """
+    if abs(delta) < 2:
+        return
+    x, y, w, h = box
+    H, W = img.shape[:2]
+    start = max(old_right + 1, x + w)  # whatever is right of the box
+    if start >= W - 1:
+        return
+    # look a little above and below the box, so tails of g/p/y and accents come
+    # along; keep only ink shapes that touch the box's own rows (this line)
+    sy0, sy1 = max(0, y - int(0.6 * h)), min(H, y + h + int(0.6 * h))
+    gray = cv2.cvtColor(img[sy0:sy1, start:], cv2.COLOR_BGR2GRAY)
+    ink = ink_mask(gray)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    core0, core1 = y - sy0, y - sy0 + h
+    keep = np.zeros(ink.shape, np.uint8)
+    for L in range(1, n):
+        cy, ch_ = st[L, 1], st[L, 3]
+        if cy < core1 and cy + ch_ > core0 and st[L, 4] >= 3:
+            keep[lab == L] = 255
+    if not keep.any():
+        return  # nothing after the edited text on this line
+    # whole-image mask of what moves
+    moving = np.zeros((H, W), np.uint8)
+    moving[sy0:sy1, start:] = keep
+    moving = cv2.dilate(moving, np.ones((3, 3), np.uint8))
+    ys, xs = np.nonzero(moving)
+    bx0, bx1, by0, by1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    piece = np.dstack([img[by0:by1, bx0:bx1], moving[by0:by1, bx0:bx1]])
+    # erase the old position, then paste the same ink at the new one
+    out[:] = erase_mask(out, cv2.dilate(moving, np.ones((3, 3), np.uint8)))
+    paste_ink(out, piece, int(bx0 + delta), int(by0))
 
 
 def load_rgba(path):
@@ -1188,100 +1341,152 @@ def paste_ink(dst, rgba, x, y):
 
 
 # ---------------------------------------------------------------- pdf
+# Uses pypdfium2 (Apache-2.0 / BSD-3-Clause), so the whole project stays
+# permissively licensed.
 def _file_hash(path):
     import hashlib
     return hashlib.sha1(open(path, "rb").read()).hexdigest()
 
 
+def _top_objects(page):
+    return list(page.get_objects(max_depth=1))
+
+
 def _page_scan(page):
-    """Return (xref, info) of the one image that covers the page, else None."""
-    infos = page.get_image_info(xrefs=True)
-    if len(infos) != 1 or not infos[0]["xref"]:
+    """Index (among the page's top-level objects) of the one image that covers
+    the page upright, or None."""
+    import pypdfium2.raw as pr
+    objs = _top_objects(page)
+    imgs = [(i, o) for i, o in enumerate(objs) if o.type == pr.FPDF_PAGEOBJ_IMAGE]
+    if len(imgs) != 1:
         return None
-    info = infos[0]
-    t = info["transform"]  # a, b, c, d, e, f
-    if abs(t[1]) > 1e-3 or abs(t[2]) > 1e-3 or t[0] <= 0 or t[3] <= 0:
+    i, o = imgs[0]
+    a, b, c, d, e, f = o.get_matrix().get()
+    if abs(b) > 1e-3 or abs(c) > 1e-3 or a <= 0 or d <= 0:
         return None  # rotated or flipped placement: fall back to rendering
-    r = page.rect
-    bb = info["bbox"]
-    if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.8 * r.width * r.height:
+    pw, ph = page.get_size()
+    if a * d < 0.8 * pw * ph:
         return None
-    return info["xref"], info
+    return i
+
+
+def _has_text(page):
+    import pypdfium2.raw as pr
+    return any(o.type == pr.FPDF_PAGEOBJ_TEXT for o in page.get_objects(max_depth=3))
+
+
+def _remove_text(page):
+    """Remove the hidden OCR text layer (top-level text, and forms holding only text)."""
+    import pypdfium2.raw as pr
+    # objects come depth-first: each top-level object followed by its contents
+    groups = []
+    for o in page.get_objects(max_depth=4):
+        if o.level == 0:
+            groups.append([o, []])
+        elif groups:
+            groups[-1][1].append(o)
+    for top, inner in groups:
+        if top.type == pr.FPDF_PAGEOBJ_TEXT:
+            page.remove_obj(top)
+        elif top.type == pr.FPDF_PAGEOBJ_FORM:
+            # only drop a form when everything inside it is text
+            leaves = [k for k in inner if k.type != pr.FPDF_PAGEOBJ_FORM]
+            if leaves and all(k.type == pr.FPDF_PAGEOBJ_TEXT for k in leaves):
+                page.remove_obj(top)
 
 
 def cmd_pdf_pages(a):
-    import fitz
-    doc = fitz.open(a.pdf)
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(a.pdf)
     os.makedirs(a.out, exist_ok=True)
     manifest = {"pdf": os.path.abspath(a.pdf), "pages": []}
-    for i, page in enumerate(doc):
+    for i in range(len(pdf)):
+        page = pdf[i]
         name = f"page_{i + 1:03d}.png"
         path = os.path.join(a.out, name)
-        scan = _page_scan(page)
-        if scan:
-            xref, _ = scan
-            pix = fitz.Pixmap(doc, xref)
-            if pix.alpha:
-                pix = fitz.Pixmap(pix, 0)
-            if pix.colorspace is None or pix.colorspace.n not in (1, 3):
-                pix = fitz.Pixmap(fitz.csRGB, pix)
-            pix.save(path)
-            ext = doc.extract_image(xref).get("ext", "png")
-            entry = {"file": name, "mode": "image", "xref": xref, "ext": ext}
-            how = f"original scan image, {pix.width}x{pix.height}"
+        idx = _page_scan(page)
+        if idx is not None:
+            obj = _top_objects(page)[idx]
+            pil = obj.get_bitmap(render=False).to_pil()
+            filters = obj.get_filters()
+            ext = "jpg" if "DCTDecode" in filters else ("jpx" if "JPXDecode" in filters else "png")
+            arr = cv2.cvtColor(np.asarray(pil.convert("RGB")), cv2.COLOR_RGB2BGR)
+            save(path, arr)
+            entry = {"file": name, "mode": "image", "obj": idx, "ext": ext}
+            how = f"original scan image, {pil.width}x{pil.height}"
         else:
-            pix = page.get_pixmap(dpi=a.dpi)
-            pix.save(path)
+            pil = page.render(scale=a.dpi / 72.0).to_pil()
+            save(path, cv2.cvtColor(np.asarray(pil.convert("RGB")), cv2.COLOR_RGB2BGR))
             entry = {"file": name, "mode": "render", "dpi": a.dpi, "ext": "png"}
             how = f"rendered at {a.dpi} dpi (no single scan image found)"
-        entry["text_layer"] = bool(page.get_text().strip())
+        entry["text_layer"] = _has_text(page)
         entry["hash"] = _file_hash(path)
         manifest["pages"].append(entry)
         print(f"{path}: {how}" + ("  [has hidden OCR text]" if entry["text_layer"] else ""))
+    pdf.close()
     json.dump(manifest, open(os.path.join(a.out, "manifest.json"), "w"), indent=1)
 
 
+def _set_image(pdf, page, obj, img, as_jpeg):
+    """Put a BGR image into an image object, keeping JPEG scans as JPEG."""
+    import io
+
+    import pypdfium2 as pdfium
+    from PIL import Image
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    is_gray = np.abs(img.astype(int) - gray[..., None]).max() < 4
+    pil = Image.fromarray(gray) if is_gray else Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    if as_jpeg:
+        buf = io.BytesIO()
+        pil.save(buf, "JPEG", quality=92)
+        buf.seek(0)
+        obj.load_jpeg(buf, pages=[page], inline=False)
+    else:
+        obj.set_bitmap(pdfium.PdfBitmap.from_pil(pil))
+
+
 def cmd_pdf_build(a):
-    import fitz
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as pr
     manifest = json.load(open(os.path.join(a.pages, "manifest.json")))
-    doc = fitz.open(a.pdf)
+    pdf = pdfium.PdfDocument(a.pdf)
     changed = 0
     for i, entry in enumerate(manifest["pages"]):
         path = os.path.join(a.pages, entry["file"])
         if _file_hash(path) == entry["hash"]:
             continue
         changed += 1
-        page = doc[i]
+        page = pdf[i]
         img = load(path)
-        if entry["ext"] in ("jpg", "jpeg", "jpx"):
-            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        else:
-            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            is_gray = np.abs(img.astype(int) - gray[..., None]).max() < 4
-            ok, buf = cv2.imencode(".png", gray if is_gray else img, [cv2.IMWRITE_PNG_COMPRESSION, 9])
-        data = buf.tobytes()
-        if not a.keep_text and entry.get("text_layer"):
-            # the hidden OCR text would still say the old words: remove it on this page
-            page.add_redact_annot(page.rect)
-            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE,
-                                  graphics=getattr(fitz, "PDF_REDACT_LINE_ART_NONE", 0))
         if entry["mode"] == "image":
-            page.replace_image(entry["xref"], stream=data)
+            obj = _top_objects(page)[entry["obj"]]
+            _set_image(pdf, page, obj, img, entry["ext"] in ("jpg", "jpx"))
+            if not a.keep_text and entry.get("text_layer"):
+                # the hidden OCR text would still say the old words: remove it
+                _remove_text(page)
         else:
-            page.clean_contents()
-            page.add_redact_annot(page.rect)
-            page.apply_redactions()
-            page.insert_image(page.rect, stream=data)
+            # no single scan image: the edited render becomes the whole page
+            for o in _top_objects(page):
+                page.remove_obj(o)
+            obj = pdfium.PdfImage.new(pdf)
+            _set_image(pdf, page, obj, img, False)
+            pw, ph = page.get_size()
+            obj.set_matrix(pdfium.PdfMatrix().scale(pw, ph))
+            page.insert_obj(obj)
+        page.gen_content()
         print(f"Updated page {i + 1}")
     if not changed:
+        pdf.close()
         print("No page images were changed; nothing to do.")
         return
-    doc.save(a.out, garbage=3, deflate=True)
+    pdf.save(a.out)
+    pdf.close()
     print(f"Saved {a.out}")
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="scanedit", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("lines", help="find text lines and print their boxes")
@@ -1313,6 +1518,10 @@ def main():
     s.add_argument("--word-gap", type=float)
     s.add_argument("--keep", action="store_true", help="don't erase the box first")
     s.add_argument("--old-text", help="what the old text says (default: read it with OCR)")
+    s.add_argument("--exact-box", dest="snap", action="store_false",
+                   help="use the box exactly as given (default: grow it to whole words)")
+    s.add_argument("--no-reflow", dest="reflow", action="store_false",
+                   help="don't move the rest of the line to close or open the gap")
     s.add_argument("--any-size", action="store_true",
                    help="use letters learned at any text size (scaled), instead of stopping")
     s.add_argument("--seed", type=int, default=1)
